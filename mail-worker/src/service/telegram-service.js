@@ -11,7 +11,6 @@ import jwtUtils from '../utils/jwt-utils';
 import emailMsgTemplate from '../template/email-msg';
 import emailTextTemplate from '../template/email-text';
 import emailHtmlTemplate from '../template/email-html';
-import domainUtils from "../utils/domain-uitls";
 import proxyService from './proxy-service';
 
 const telegramService = {
@@ -46,29 +45,22 @@ const telegramService = {
 
 	async sendEmailToBot(c, email) {
 
-		const { tgBotToken, tgChatId, customDomain, tgMsgTo, tgMsgFrom, tgMsgText } = await settingService.query(c);
+		const { tgBotToken, tgChatId, tgMsgTo, tgMsgFrom, tgMsgText } = await settingService.query(c);
 
 		const tgChatIds = tgChatId.split(',');
 
-		const jwtToken = await jwtUtils.generateToken(c, { emailId: email.emailId })
-
-		const webAppUrl = customDomain ? `${domainUtils.toOssDomain(customDomain)}/api/telegram/getEmail/${jwtToken}` : 'https://www.cloudflare.com/404'
-		const inlineKeyboard = [
-			[
-				{
-					text: 'View',
-					web_app: { url: webAppUrl }
-				}
-			]
-		];
+		const notification = {
+			parse_mode: 'HTML',
+			text: emailMsgTemplate(email, tgMsgTo, tgMsgFrom, tgMsgText)
+		};
 
 		if (email.code) {
-			inlineKeyboard.push([
-				{
+			notification.reply_markup = {
+				inline_keyboard: [[{
 					text: email.code,
 					copy_text: { text: email.code }
-				}
-			]);
+				}]]
+			};
 		}
 
 		await Promise.all(tgChatIds.map(async chatId => {
@@ -80,11 +72,7 @@ const telegramService = {
 					},
 					body: JSON.stringify({
 						chat_id: chatId,
-						parse_mode: 'HTML',
-						text: emailMsgTemplate(email, tgMsgTo, tgMsgFrom, tgMsgText),
-						reply_markup: {
-							inline_keyboard: inlineKeyboard
-						}
+						...notification
 					})
 				});
 				if (!res.ok) {

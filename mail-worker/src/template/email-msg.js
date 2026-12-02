@@ -5,6 +5,7 @@ const TRUNCATED_SUFFIX = '...';
 
 function escapeHtml(text = '') {
 	return text
+		.replace(/&/g, '&amp;')
 		.replace(/</g, '&lt;')
 		.replace(/>/g, '&gt;');
 }
@@ -18,7 +19,8 @@ function truncateText(text, maxLength) {
 		return TRUNCATED_SUFFIX.slice(0, maxLength);
 	}
 
-	return text.slice(0, maxLength - TRUNCATED_SUFFIX.length) + TRUNCATED_SUFFIX;
+	const prefix = text.slice(0, maxLength - TRUNCATED_SUFFIX.length);
+	return prefix.replace(/[\uD800-\uDBFF]$/u, '') + TRUNCATED_SUFFIX;
 }
 
 export default function emailMsgTemplate(email, tgMsgTo, tgMsgFrom, tgMsgText) {
@@ -47,16 +49,15 @@ To：\u200B${escapeHtml(email.toEmail || '')}`
 To：\u200B${escapeHtml(email.toEmail || '')}`
 	}
 
-	const text = escapeHtml(emailUtils.formatText(email.text) || emailUtils.htmlToText(email.content));
-
 	if(tgMsgText === 'show') {
+		const text = emailUtils.htmlToText(email.content) || emailUtils.formatText(email.text);
 		const prefix = `${template}
 
 `;
 		const maxTextLength = Math.max(0, TELEGRAM_MESSAGE_LIMIT - prefix.length);
 		template += `
 
-${truncateText(text, maxTextLength)}`
+${escapeHtml(truncateText(text, maxTextLength))}`
 	}
 
 	return template;

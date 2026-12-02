@@ -38,13 +38,20 @@ const emailUtils = {
 	htmlToText(content) {
 		if (!content) return ''
 		try {
-			const wrappedContent = content.includes('<body')
-				? content
-				: `<!DOCTYPE html><html><body>${content}</body></html>`;
-			const { document } = parseHTML(wrappedContent);
-			document.querySelectorAll('style, script, title').forEach(el => el.remove());
-			let text = document.body.innerText;
-			return this.formatText(text);
+			const { document } = parseHTML(`<div>${content}</div>`);
+			const body = document.querySelector('body') || document.documentElement;
+			body.querySelectorAll('head, style, script, title, template, noscript, [hidden]').forEach(el => el.remove());
+			body.querySelectorAll('[style]').forEach(el => {
+				if (/(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all)\s*(?:!important\s*)?(?:;|$)/i.test(el.getAttribute('style'))) {
+					el.remove();
+				}
+			});
+
+			// Keep table rows and adjacent cells readable when the layout is flattened.
+			body.querySelectorAll('tr').forEach(row => row.prepend(document.createElement('br')));
+			body.querySelectorAll(':is(td, th) + :is(td, th)').forEach(cell => cell.prepend(' '));
+			body.querySelectorAll('table').forEach(table => table.after(document.createElement('br')));
+			return this.formatText(body.innerText);
 		} catch (e) {
 			console.error(e)
 			return ''
