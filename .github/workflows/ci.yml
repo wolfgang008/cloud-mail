@@ -1,0 +1,42 @@
+name: Cloud Mail CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-mail-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Cloud Mail tests and build
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4.1.0
+        with:
+          version: 11.2.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: |
+            mail-worker/pnpm-lock.yaml
+            mail-vue/pnpm-lock.yaml
+      - name: Install Worker dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: mail-worker
+      - name: Run regression tests
+        run: pnpm test
+        working-directory: mail-worker
+      - name: Build frontend and bundle Worker
+        run: pnpm exec wrangler deploy --dry-run --outdir "$RUNNER_TEMP/cloud-mail-worker"
+        working-directory: mail-worker
