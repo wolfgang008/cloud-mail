@@ -1,19 +1,25 @@
-name = "cloud-mail"
+name = "email"
 main = "src/index.js"
 compatibility_date = "2025-06-04"
 keep_vars = true
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "habi.qzz.io"
+custom_domain = true
 
 [observability]
 enabled = true
 
-#[[d1_databases]]
-#binding = "db"			# D1 binding name; do not change
-#database_name = ""		# D1 database name
-#database_id = ""		# D1 database id
+[[d1_databases]]
+binding = "db"
+database_name = "email"
+database_id = "4c0c2058-f734-4e4e-bfa4-b3b30745aeb9"
 
-#[[kv_namespaces]]
-#binding = "kv"			# KV binding name; do not change
-#id = ""					# KV namespace id
+[[kv_namespaces]]
+binding = "kv"
+id = "36984495f90b4d878fa8d8eb4c869997"
 
 #[[r2_buckets]]
 #binding = "r2"			# R2 binding name; do not change
@@ -56,4 +62,4 @@ new_sqlite_classes = ["MailHub"]
 #jwt_secret = ""			# JWT secret; any random string
 
 [build]
-command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run build"
+command = "pnpm --prefix ../mail-vue install --frozen-lockfile && pnpm --prefix ../mail-vue run build"
