@@ -1,4 +1,7 @@
+import constant from '../const/constant';
 import { publicFileHeaders } from '../utils/att-headers';
+
+const FILE_PREFIXES = [constant.ATTACHMENT_PREFIX, constant.BACKGROUND_PREFIX];
 
 const kvObjService = {
 
@@ -20,6 +23,10 @@ const kvObjService = {
 	},
 
 	async getObj(c, key) {
+		if (typeof key !== 'string' || !FILE_PREFIXES.some(prefix => key.startsWith(prefix) && key.length > prefix.length)) {
+			return null;
+		}
+
 		const obj = await c.env.kv.getWithMetadata(key, { type: "arrayBuffer"});
 		if (!obj.value) {
 			return null;

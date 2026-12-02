@@ -92,8 +92,7 @@ const publicService = {
 		}
 
 		const rows = await query.limit(size).offset(num);
-		// 公开邮件列表也把外链图改成 /proxy?url=。
-		return proxyService.rewriteList(c, rows);
+		return proxyService.addAccessTokens(c, rows);
 
 	},
 
