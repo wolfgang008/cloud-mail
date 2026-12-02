@@ -3,12 +3,11 @@ import accountService from './account-service';
 import orm from '../entity/orm';
 import user from '../entity/user';
 import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
-import { emailConst, isDel, roleConst, userConst } from '../const/entity-const';
+import { emailConst, isDel, roleConst, settingConst, userConst } from '../const/entity-const';
 import kvConst from '../const/kv-const';
 import KvConst from '../const/kv-const';
 import cryptoUtils from '../utils/crypto-utils';
 import emailService from './email-service';
-import { UAParser } from 'ua-parser-js';
 import dayjs from 'dayjs';
 import permService from './perm-service';
 import roleService from './role-service';
@@ -16,12 +15,22 @@ import emailUtils from '../utils/email-utils';
 import saltHashUtils from '../utils/crypto-utils';
 import constant from '../const/constant';
 import { t } from '../i18n/i18n'
+import reqUtils from '../utils/req-utils';
+import {oauth} from "../entity/oauth";
+import oauthService from "./oauth-service";
+import settingService from './setting-service';
+import starService from './star-service';
+import userContext from '../security/user-context';
 
 const userService = {
 
 	async loginUserInfo(c, userId) {
 
 		const userRow = await userService.selectById(c, userId);
+
+		if (!userRow) {
+			throw new BizError(t('authExpired'), 401);
+		}
 
 		const [account, roleRow, permKeys] = await Promise.all([
 			accountService.selectByEmailIncludeDel(c, userRow.email),
@@ -33,13 +42,15 @@ const userService = {
 		user.userId = userRow.userId;
 		user.sendCount = userRow.sendCount;
 		user.email = userRow.email;
-		user.accountId = account.accountId;
+		user.account = account;
 		user.name = account.name;
 		user.permKeys = permKeys;
-		user.role = roleRow
+		user.role = roleRow;
+		user.type = userRow.type;
 
 		if (c.env.admin === userRow.email) {
 			user.role = constant.ADMIN_ROLE
+			user.type = 0;
 		}
 
 		return user;
@@ -50,17 +61,30 @@ const userService = {
 
 		const { password } = params;
 
-		if (password < 6) {
-			throw new BizError(t('pwdMinLengthLimit'));
+		if (password.length < 6) {
+			throw new BizError(t('pwdMinLength'));
 		}
 		const { salt, hash } = await cryptoUtils.hashPassword(password);
 		await orm(c).update(user).set({ password: hash, salt: salt }).where(eq(user.userId, userId)).run();
+
+		// 个人设置改密：会话列表只留当前 uuid，其它设备下线。管理员改别人密码不走这里。
+		if (userContext.getUserId(c) !== userId) {
+			return;
+		}
+
+		const sessionToken = await userContext.getToken(c);
+		const authInfo = await c.env.kv.get(KvConst.AUTH_INFO + userId, { type: 'json' });
+		if (!authInfo) {
+			return;
+		}
+		authInfo.tokens = sessionToken ? [sessionToken] : [];
+		await c.env.kv.put(KvConst.AUTH_INFO + userId, JSON.stringify(authInfo), { expirationTtl: constant.TOKEN_EXPIRE });
 	},
 
 	selectByEmail(c, email) {
 		return orm(c).select().from(user).where(
 			and(
-				eq(user.email, email),
+				sql`${user.email} COLLATE NOCASE = ${email}`,
 				eq(user.isDel, isDel.NORMAL)))
 			.get();
 	},
@@ -71,7 +95,11 @@ const userService = {
 	},
 
 	selectByEmailIncludeDel(c, email) {
-		return orm(c).select().from(user).where(eq(user.email, email)).get();
+		return orm(c).select().from(user).where(sql`${user.email} COLLATE NOCASE = ${email}`).get();
+	},
+
+	selectByIdIncludeDel(c, userId) {
+		return orm(c).select().from(user).where(eq(user.userId, userId)).get();
 	},
 
 	selectById(c, userId) {
@@ -83,29 +111,23 @@ const userService = {
 	},
 
 	async delete(c, userId) {
+		const { syncDelete } = await settingService.query(c);
+		if (syncDelete === settingConst.syncDelete.OPEN) {
+			await this.physicsDelete(c, { userIds: String(userId) });
+			await c.env.kv.delete(kvConst.AUTH_INFO + userId)
+			return;
+		}
 		await orm(c).update(user).set({ isDel: isDel.DELETE }).where(eq(user.userId, userId)).run();
 		await c.env.kv.delete(kvConst.AUTH_INFO + userId)
 	},
 
-
-	async physicsDeleteAll(c) {
-		const userIdsRow = await orm(c).select().from(user).where(eq(user.isDel, isDel.DELETE)).limit(99);
-		if (userIdsRow.length === 0) {
-			return;
-		}
-		const userIds = userIdsRow.map(item => item.userId);
-		await accountService.physicsDeleteByUserIds(c, userIds);
-		await orm(c).delete(user).where(inArray(user.userId, userIds)).run();
-		if (userIdsRow.length === 99) {
-			await this.physicsDeleteAll(c);
-		}
-	},
-
 	async physicsDelete(c, params) {
-		const { userId } = params
-		await accountService.physicsDeleteByUserIds(c, [userId])
-		await orm(c).delete(user).where(eq(user.userId, userId)).run();
-		await c.env.kv.delete(kvConst.AUTH_INFO + userId);
+		let { userIds } = params;
+		userIds = userIds.split(',').map(Number);
+		await starService.removeByUserIds(c, userIds);
+		await accountService.physicsDeleteByUserIds(c, userIds);
+		await oauthService.deleteByUserIds(c, userIds);
+		await orm(c).delete(user).where(inArray(user.userId, userIds)).run();
 	},
 
 	async list(c, params) {
@@ -116,6 +138,15 @@ const userService = {
 		num = Number(num);
 		timeSort = Number(timeSort);
 		params.isDel = Number(params.isDel);
+
+		if (isNaN(size)) {
+			size = 50;
+		}
+
+		if (isNaN(num)) {
+			num = 1;
+		}
+
 		if (size > 50) {
 			size = 50;
 		}
@@ -140,7 +171,14 @@ const userService = {
 		}
 
 
-		const query = orm(c).select().from(user)
+		const query = orm(c).select({
+			...user,
+			username: oauth.username,
+			trustLevel: oauth.trustLevel,
+			avatar: oauth.avatar,
+			name: oauth.name,
+			platform: oauth.platform
+		}).from(user).leftJoin(oauth, eq(oauth.userId, user.userId))
 			.where(and(...conditions));
 
 
@@ -216,49 +254,22 @@ const userService = {
 
 	async updateUserInfo(c, userId, recordCreateIp = false) {
 
-		const ua = c.req.header('user-agent') || '';
-		console.log(ua);
-		const parser = new UAParser(ua);
-		const { browser, device, os } = parser.getResult();
 
-		let browserInfo = null;
-		let osInfo = null;
 
-		if (browser.name) {
-			browserInfo = browser.name + ' ' + browser.version;
-		}
+		const activeIp = reqUtils.getIp(c);
 
-		if (os.name) {
-			osInfo = os.name + os.version;
-		}
-
-		let deviceInfo = 'Desktop';
-
-		const hasVendor = !!device?.vendor;
-		const hasModel = !!device?.model;
-
-		if (hasVendor || hasModel) {
-			const vendor = device.vendor || '';
-			const model = device.model || '';
-			const type = device.type || '';
-
-			const namePart = [vendor, model].filter(Boolean).join(' ');
-			const typePart = type ? ` (${type})` : '';
-			deviceInfo = (namePart + typePart).trim();
-		}
-
-		const userIp = c.req.header('cf-connecting-ip') || '';
+		const {os, browser, device} = reqUtils.getUserAgent(c);
 
 		const params = {
-			os: osInfo,
-			browser: browserInfo,
-			device: deviceInfo,
-			activeIp: userIp,
+			os,
+			browser,
+			device,
+			activeIp,
 			activeTime: dayjs().format('YYYY-MM-DD HH:mm:ss')
 		};
 
 		if (recordCreateIp) {
-			params.createIp = userIp;
+			params.createIp = activeIp;
 		}
 
 		await orm(c)
@@ -272,6 +283,7 @@ const userService = {
 
 		const { password, userId } = params;
 		await this.resetPassword(c, { password }, userId);
+		await c.env.kv.delete(KvConst.AUTH_INFO + userId);
 	},
 
 	async setStatus(c, params) {
@@ -323,16 +335,45 @@ const userService = {
 			.run();
 	},
 
+	async initAdmin(c) {
+		const email = c.env.admin;
+		const password = c.env.password;
+
+		if (!email || !password) {
+			return;
+		}
+
+		const exist = await userService.selectByEmailIncludeDel(c, email);
+		if (exist) {
+			return;
+		}
+
+		const role = await roleService.selectDefaultRole(c);
+		const { salt, hash } = await cryptoUtils.hashPassword(password);
+		const userId = await userService.insert(c, {
+			email,
+			password: hash,
+			salt,
+			type: role?.roleId || 1
+		});
+		await userService.updateUserInfo(c, userId, true);
+		await accountService.insert(c, {
+			userId,
+			email,
+			name: emailUtils.getName(email)
+		});
+	},
+
 	async add(c, params) {
 
-		const { email, type, password } = params;
+		let { email, type, password } = params;
 
 		if (!c.env.domain.includes(emailUtils.getDomain(email))) {
 			throw new BizError(t('notEmailDomain'));
 		}
 
 		if (password.length < 6) {
-			throw new BizError(t('pwdMinLengthLimit'));
+			throw new BizError(t('pwdMinLength'));
 		}
 
 		const accountRow = await accountService.selectByEmailIncludeDel(c, email);
@@ -345,7 +386,13 @@ const userService = {
 			throw new BizError(t('isRegAccount'));
 		}
 
-		const role = roleService.selectById(c, type);
+		let role;
+		if (type === undefined) {
+			role = await roleService.selectDefaultRole(c);
+			type = role?.roleId;
+		} else {
+			role = await roleService.selectById(c, type);
+		}
 
 		if (!role) {
 			throw new BizError(t('roleNotExist'));
@@ -355,10 +402,16 @@ const userService = {
 
 		const userId = await userService.insert(c, { email, password: hash, salt, type });
 
+		await userService.updateUserInfo(c, userId, true);
+
 		await accountService.insert(c, { userId: userId, email, type, name: emailUtils.getName(email) });
 	},
 
 	async resetDaySendCount(c) {
+		// 仅 UTC 0 点执行，便于配合每小时 cron
+		if (new Date().getUTCHours() !== 0) {
+			return;
+		}
 		const roleList = await roleService.selectByIdsAndSendType(c, 'email:send', roleConst.sendType.DAY);
 		const roleIds = roleList.map(action => action.roleId);
 		await orm(c).update(user).set({ sendCount: 0 }).where(inArray(user.type, roleIds)).run();

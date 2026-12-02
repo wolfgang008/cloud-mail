@@ -1,5 +1,8 @@
 import {createRouter, createWebHistory} from 'vue-router'
+import NProgress from 'nprogress';
 import {useUiStore} from "@/store/ui.js";
+import {useSettingStore} from "@/store/setting.js";
+import {cvtR2Url} from "@/utils/convert.js";
 
 const routes = [
     {
@@ -19,7 +22,7 @@ const routes = [
                 }
             },
             {
-                path: '/message',
+                path: '/:mailbox(inbox|starred|sent|all-mail)/messages',
                 name: 'content',
                 component: () => import('@/views/content/index.vue'),
                 meta: {
@@ -52,6 +55,10 @@ const routes = [
 
     },
     {
+        path: '/messages',
+        redirect: '/inbox/messages'
+    },
+    {
         path: '/login',
         name: 'login',
         component: () => import('@/views/login/index.vue')
@@ -74,26 +81,85 @@ const router = createRouter({
     routes
 })
 
-router.beforeEach(async (to, from, next) => {
+NProgress.configure({
+    showSpinner: false,   // 不显示旋转图标
+    trickleSpeed: 50,    // 自动递增速度
+    minimum: 0.1          // 最小百分比
+});
+
+let timer
+let first = true
+
+router.beforeEach((to, from, next) => {
+
+    if (timer) {
+        clearTimeout(timer)
+    }
+
+    if (!first) {
+        timer = setTimeout(() => {
+            NProgress.start()
+        }, 100)
+    }
 
     const token = localStorage.getItem('token')
 
-    if (!token && to.name !== 'login') {
-
-        return next({
-            name: 'login'
-        })
+    if (!token && !to.path.startsWith('/login')) {
+        return next({name: 'login'})
     }
 
-    if (!token && to.name === 'login') {
-        return next()
+    if (!token && to.path.startsWith('/login')) {
+        loadBackground(next)
+        return
+    }
+
+    if (token && to.path.startsWith('/login')) {
+        return next(from.path)
     }
 
     next()
 
 })
 
+function loadBackground(next) {
+
+    const settingStore = useSettingStore();
+
+    if (settingStore.settings.background) {
+
+        const src = cvtR2Url(settingStore.settings.background);
+
+        const img = new Image();
+        img.src = src;
+
+        img.onload = () => {
+            next()
+        };
+
+        img.onerror = () => {
+            console.warn("背景图片加载失败:", img.src);
+            next()
+        };
+
+        setTimeout(() => {
+            console.warn("背景加载超时，已放行");
+            next()
+        }, 3000)
+
+    } else {
+        next()
+    }
+
+}
+
 router.afterEach((to) => {
+
+    clearTimeout(timer)
+    if (first) {
+        removeLoading()
+    } else {
+        NProgress.done();
+    }
 
     const uiStore = useUiStore()
     if (to.meta.menu) {
@@ -107,6 +173,17 @@ router.afterEach((to) => {
     if (window.innerWidth < 1025) {
         uiStore.asideShow = false
     }
+
+    first = false
 })
+
+function removeLoading() {
+    const doc = document.getElementById('loading-first');
+    if (!doc) {
+        return;
+    }
+
+    doc.remove()
+}
 
 export default router
