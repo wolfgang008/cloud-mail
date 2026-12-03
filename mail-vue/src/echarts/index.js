@@ -1,5 +1,6 @@
 
 import * as echarts from 'echarts/core';
+import 'echarts/theme/v5.js';
 
 import { BarChart,PieChart,LineChart,GaugeChart} from 'echarts/charts';
 // 引入标题，提示框，直角坐标系，数据集，内置数据转换器组件，组件后缀都为 Component

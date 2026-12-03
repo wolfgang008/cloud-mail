@@ -322,7 +322,7 @@ function createSenderPie() {
   if (senderPie) {
     senderPie.dispose()
   }
-  senderPie = echarts.init(document.querySelector(".sender-pie"))
+  senderPie = echarts.init(document.querySelector(".sender-pie"), 'v5')
   let option = {
     tooltip: {
       trigger: 'item',
@@ -389,7 +389,7 @@ function createIncreaseLine() {
     increaseLine.dispose()
   }
 
-  increaseLine = echarts.init(document.querySelector(".increase-line"))
+  increaseLine = echarts.init(document.querySelector(".increase-line"), 'v5')
 
   let option = {
     tooltip: {
@@ -546,7 +546,7 @@ function createEmailColumnChart() {
     emailColumn.dispose()
   }
 
-  emailColumn = echarts.init(document.querySelector(".email-column"));
+  emailColumn = echarts.init(document.querySelector(".email-column"), 'v5');
 
   const option = {
     tooltip: {
@@ -571,7 +571,8 @@ function createEmailColumnChart() {
       right: '18',
       bottom: '15',
       top: '50',
-      containLabel: true
+      outerBoundsMode: 'same',
+      outerBoundsContain: 'axisLabel'
     },
     xAxis: {
       type: 'category',
@@ -654,7 +655,7 @@ function createSendGauge() {
   if (sendGauge) {
     sendGauge.dispose()
   }
-  sendGauge = echarts.init(document.querySelector(".send-count"));
+  sendGauge = echarts.init(document.querySelector(".send-count"), 'v5');
   let option = {
     tooltip: {
       textStyle: {

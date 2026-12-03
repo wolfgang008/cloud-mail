@@ -15,6 +15,7 @@ const worker = new Miniflare({
 	scriptPath,
 	modulesRoot: dirname(scriptPath),
 	compatibilityDate: '2025-06-04',
+	compatibilityFlags: ['nodejs_als'],
 	bindings: { admin: email, domain: ['example.invalid'], jwt_secret: initSecret, password },
 	d1Databases: { db: 'smoke-db' },
 	kvNamespaces: { kv: 'smoke-kv' },
@@ -27,6 +28,21 @@ try {
 
 	const cfg = await worker.dispatchFetch(`${origin}/api/setting/websiteConfig`);
 	assert.equal((await cfg.json()).code, 200);
+
+	const languages = [
+		['zh-CN,zh;q=0.9', '输入的邮箱不存在'],
+		['en-US,en;q=0.9', 'Email does not exist'],
+		['zh', '输入的邮箱不存在'],
+		['ja-JP', 'Email does not exist']
+	];
+	await Promise.all(languages.map(async ([language, expected]) => {
+		const response = await worker.dispatchFetch(`${origin}/api/login`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'Accept-Language': language },
+			body: JSON.stringify({ email: 'missing@example.invalid', password })
+		});
+		assert.equal((await response.json()).message, expected);
+	}));
 
 	const login = await worker.dispatchFetch(`${origin}/api/login`, {
 		method: 'POST',
@@ -49,7 +65,7 @@ try {
 	const inbox = await list.json();
 	assert.equal(inbox.code, 200, inbox.message);
 	assert.ok(inbox.data.list.some(row => row.subject === 'CI test message'));
-	console.log('Worker started with test-only D1 and KV, verified login, and read a synthetic message.');
+	console.log('Worker verified localized login responses and mailbox access with test-only D1 and KV.');
 } finally {
 	await worker.dispose();
 }
