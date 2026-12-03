@@ -3,7 +3,9 @@ const app = new Hono();
 
 import result from '../model/result';
 import { cors } from 'hono/cors';
+import { contextStorage } from 'hono/context-storage';
 
+app.use('*', contextStorage());
 app.use('*', cors());
 
 app.onError((err, c) => {

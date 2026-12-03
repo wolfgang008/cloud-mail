@@ -1,15 +1,7 @@
 import i18next from 'i18next';
-import zh from './zh.js'
-import en from './en.js'
-import app from '../hono/hono';
-
-app.use('*', async (c, next) => {
-	const lang = c.req.header('accept-language')?.split('-')[0] || 'en'
-	i18next.init({
-		lng: lang,
-	});
-	return await next()
-})
+import { tryGetContext } from 'hono/context-storage';
+import zh from './zh.js';
+import en from './en.js';
 
 const resources = {
 	en: {
@@ -21,10 +13,16 @@ const resources = {
 };
 
 i18next.init({
+	initAsync: false,
 	fallbackLng: 'en',
 	resources,
 });
 
-export const t = (key, values) => i18next.t(key, values)
+const translateEnglish = i18next.getFixedT('en');
+const translateChinese = i18next.getFixedT('zh');
 
-export default i18next;
+export const t = (key, values) => {
+	const language = tryGetContext()?.req.header('accept-language')?.split(/[-,;]/, 1)[0].trim().toLowerCase();
+	const translate = language === 'zh' ? translateChinese : translateEnglish;
+	return translate(key, values);
+};
